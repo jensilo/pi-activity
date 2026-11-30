@@ -278,7 +278,6 @@ const VERDICT_FORMAT = '\nReply only with JSON: {"decision":"allow"|"block","rea
 
 /**
  * Adapters accepting the Chat Completions `response_format` shape. The Responses adapters
- * (`openai-responses`, `azure-openai-responses`) also merge `samplingParams` verbatim but
  * expect `text.format`, so they keep the plain request rather than a malformed parameter.
  */
 const CHAT_RESPONSE_FORMAT_APIS: readonly string[] = ["openai-completions"];
@@ -526,11 +525,7 @@ export async function judgeSafety(
         summarizedUserMessages: context.metadata.summarizedUserMessages,
       });
       const msg: Message = { role: "user", content: [{ type: "text", text: requestText }], timestamp: Date.now() };
-      const responseFormat = responseFormatSetting !== "off" && !responseFormatRejected &&
-          CHAT_RESPONSE_FORMAT_APIS.includes(resolved.model.api) ? responseFormatParameter(responseFormatSetting) : undefined;
-      if (responseFormatSetting !== "off" && !responseFormatRejected) {
-        metrics.responseFormat = responseFormat ? "requested" : "skipped-unsupported-api";
-      }
+      let sentResponseFormat = false;
       const nextLevel = nextHistoryLevel(context.metadata.toolHistoryLevel, context.metadata.selectedRecentToolCalls);
       const mayShrinkOrFallback = () => nextLevel >= 0 || (canSwitch && !!untriedFallback());
       let response: Pick<AssistantMessage, "provider" | "model" | "content" | "errorMessage"> & {
@@ -541,7 +536,14 @@ export async function judgeSafety(
       try {
         if ("thinking" in resolved) response = await completeActivityModel(ctx, resolved, { systemPrompt: system, messages: [msg] }, {
           signal: attemptSignal, maxRetries: 0,
-          ...(responseFormat ? { samplingParams: { response_format: responseFormat } } : {}),
+          onPayload(payload, model) {
+            // Pi routes virtual models before building this provider payload.
+            if (attemptSignal.aborted || responseFormatSetting === "off" || responseFormatRejected) return;
+            sentResponseFormat = CHAT_RESPONSE_FORMAT_APIS.includes(model.api);
+            metrics.responseFormat = sentResponseFormat ? "requested" : "skipped-unsupported-api";
+            if (!sentResponseFormat) return;
+            return { ...payload as Record<string, unknown>, response_format: responseFormatParameter(responseFormatSetting) };
+          },
         }, "judge", attempt, (event) => {
           if (attemptSignal.aborted) return;
           if (event.kind === "http-response") {
@@ -629,7 +631,7 @@ export async function judgeSafety(
         const raw = error as { status?: unknown; statusCode?: unknown } | null;
         const errorStatus = raw?.status ?? raw?.statusCode;
         const formatStatus = status ?? (typeof errorStatus === "number" ? errorStatus : undefined);
-        const formatRejected = responseFormat !== undefined && !responseFormatRejected && isFormatRejection(formatStatus, message);
+        const formatRejected = sentResponseFormat && !responseFormatRejected && isFormatRejection(formatStatus, message);
         if (formatRejected) {
           responseFormatRejected = true;
           metrics.responseFormat = "rejected-by-provider";
@@ -676,7 +678,7 @@ export async function judgeSafety(
         // Adapters that resolve an error result report a rejected parameter here instead of
         // throwing. Same signal as the catch path, same single retry without the parameter.
         // A context-limit 400 is a context problem, never a reason to drop the format.
-        const formatRejected = responseFormat !== undefined && !responseFormatRejected &&
+        const formatRejected = sentResponseFormat && !responseFormatRejected &&
           providerError && !contextError && isFormatRejection(status, response.errorMessage);
         if (formatRejected) {
           responseFormatRejected = true;

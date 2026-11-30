@@ -75,9 +75,9 @@ export async function completeActivityModel(ctx: ExtensionContext, resolved: Res
   };
   const callOptions: ModelsSimpleStreamOptions = { ...options,
     reasoning: resolved.thinking === "off" ? undefined : resolved.thinking,
-    onPayload: (_payload, model) => {
+    onPayload: (payload, model) => {
       observeModelCall(observer, { ...base, kind: "provider-dispatch", ...identity(model), evidence: "payload" });
-      return undefined;
+      return options.onPayload?.(payload, model);
     },
     onResponse: (httpResponse, model) => {
       // Each HTTP response proves a request, including any adapter-owned retries.
