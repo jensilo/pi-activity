@@ -36,8 +36,8 @@ The first time Pi starts with Activity:
 
 1. Activity creates the configuration file, if the file does not exist. It does
    not change an existing file.
-2. Activity looks for acclass in `~/.acclass`. If a valid installation is there,
-   Activity uses it and downloads nothing.
+2. Activity looks for [acclass](https://github.com/jensilo/acclass) in `~/.acclass`.
+   If a valid installation is there, Activity uses it and downloads nothing.
 3. If not, Activity asks you once whether to install acclass. It uses the network
    only if you accept. It downloads the installer, checks the installer against a
    pinned SHA-256 hash, and runs it.
